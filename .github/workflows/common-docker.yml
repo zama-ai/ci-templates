@@ -122,9 +122,9 @@ jobs:
 
   build-and-push-docker:
     permissions:
-      contents: "read"
-      id-token: "write"
-      packages: "write"
+      contents: "read"   # checkout the repository and submodules
+      id-token: "write"  # request an OIDC token to assume the caller sccache role
+      packages: "write"  # push the built image to the GitHub Container Registry
     needs: determine-tag
     outputs:
       image: ${{ steps.push.outputs.image }}
@@ -261,9 +261,9 @@ jobs:
 
   create-manifest:
     permissions:
-      contents: "read"
-      packages: "write"
-      id-token: "write"
+      contents: "read"   # read-only token; this job does not check out the repository
+      packages: "write"  # push the multi-arch manifest and the cosign signature
+      id-token: "write"  # request an OIDC token for keyless cosign signing
     needs: [determine-tag, build-and-push-docker]
     outputs:
       image_name: ${{ steps.export-image.outputs.image-prod-with-tag }}
