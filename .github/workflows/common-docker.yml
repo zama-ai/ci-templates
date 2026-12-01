@@ -161,6 +161,18 @@ jobs:
           driver-opts: image=moby/buildkit:v0.25.1 # https://github.com/moby/buildkit/issues/6357 could be removed once buildkit is fixed
           platforms: linux/${{ matrix.platform-tag }}
 
+      # IAM role names are limited to 64 characters. The suffix leaves 47
+      # characters for the caller repository name.
+      - name: Check sccache role name
+        env:
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          role_name="${REPO_NAME}-gh-oidc-sccache"
+          if ((${#role_name} > 64)); then
+            echo "::error::IAM role name '${role_name}' is ${#role_name} characters. AWS limits role names to 64, so '${REPO_NAME}' does not fit the {repo}-gh-oidc-sccache pattern."
+            exit 1
+          fi
+
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@ec61189d14ec14c8efccab744f656cffd0e33f37 # v6.1.0
         with:
@@ -219,10 +231,6 @@ jobs:
           context: ${{ inputs.docker-context }}
           secrets: |
             BLOCKCHAIN_ACTIONS_TOKEN=${{ secrets.BLOCKCHAIN_ACTIONS_TOKEN }}
-          # Temporary credentials from the OIDC role assumed above. Static
-          # AWS_ACCESS_KEY_S3_USER keys are not accepted. The session token is
-          # required for STS credentials; Dockerfiles mount it as optional so a
-          # local build can still pass long-lived keys without one.
           secret-envs: |
             sccache_aws_access_key_id=AWS_ACCESS_KEY_ID
             sccache_aws_secret_access_key=AWS_SECRET_ACCESS_KEY
