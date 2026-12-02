@@ -53,14 +53,6 @@ on:
         type: string
         default: "Dockerfile"
         required: false
-      cache-from:
-        type: string
-        required: false
-        default: "type=gha"
-      cache-to:
-        type: string
-        required: false
-        default: "type=gha,mode=max"
       app-cache-dir:
         type: string
         required: true
