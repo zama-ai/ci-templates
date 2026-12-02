@@ -5,10 +5,6 @@ on:
     secrets:
       BLOCKCHAIN_ACTIONS_TOKEN:
         required: true
-      AWS_ACCESS_KEY_S3_USER:
-        required: true
-      AWS_SECRET_KEY_S3_USER:
-        required: true
       CGR_USERNAME:
         required: false
       CGR_PASSWORD:
@@ -57,14 +53,6 @@ on:
         type: string
         default: "Dockerfile"
         required: false
-      cache-from:
-        type: string
-        required: false
-        default: "type=gha"
-      cache-to:
-        type: string
-        required: false
-        default: "type=gha,mode=max"
       app-cache-dir:
         type: string
         required: true
@@ -126,8 +114,9 @@ jobs:
 
   build-and-push-docker:
     permissions:
-      contents: "read"
-      packages: "write"
+      contents: "read"   # checkout the repository and submodules
+      id-token: "write"  # request an OIDC token to assume the caller sccache role
+      packages: "write"  # push the built image to the GitHub Container Registry
     needs: determine-tag
     outputs:
       image: ${{ steps.push.outputs.image }}
@@ -164,11 +153,22 @@ jobs:
           driver-opts: image=moby/buildkit:v0.25.1 # https://github.com/moby/buildkit/issues/6357 could be removed once buildkit is fixed
           platforms: linux/${{ matrix.platform-tag }}
 
+      # IAM role names are limited to 64 characters. The suffix leaves 47
+      # characters for the caller repository name.
+      - name: Check sccache role name
+        env:
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          role_name="${REPO_NAME}-gh-oidc-sccache"
+          if ((${#role_name} > 64)); then
+            echo "::error::IAM role name '${role_name}' is ${#role_name} characters. AWS limits role names to 64, so '${REPO_NAME}' does not fit the {repo}-gh-oidc-sccache pattern."
+            exit 1
+          fi
+
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@ec61189d14ec14c8efccab744f656cffd0e33f37 # v6.1.0
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_S3_USER }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_KEY_S3_USER }}
+          role-to-assume: ${{ format('arn:aws:iam::324777464715:role/{0}-gh-oidc-sccache', github.event.repository.name) }}
           aws-region: eu-west-3
 
       - name: Login to GitHub Container Registry
@@ -223,8 +223,10 @@ jobs:
           context: ${{ inputs.docker-context }}
           secrets: |
             BLOCKCHAIN_ACTIONS_TOKEN=${{ secrets.BLOCKCHAIN_ACTIONS_TOKEN }}
-            sccache_aws_access_key_id=${{ secrets.AWS_ACCESS_KEY_S3_USER }}
-            sccache_aws_secret_access_key=${{ secrets.AWS_SECRET_KEY_S3_USER }}
+          secret-envs: |
+            sccache_aws_access_key_id=AWS_ACCESS_KEY_ID
+            sccache_aws_secret_access_key=AWS_SECRET_ACCESS_KEY
+            sccache_aws_session_token=AWS_SESSION_TOKEN
           file: ${{ inputs.docker-file }}
           platforms: linux/${{ matrix.platform-tag }}
           push: ${{ inputs.push_image }}
@@ -259,9 +261,9 @@ jobs:
 
   create-manifest:
     permissions:
-      contents: "read"
-      packages: "write"
-      id-token: "write"
+      contents: "read"   # read-only token; this job does not check out the repository
+      packages: "write"  # push the multi-arch manifest and the cosign signature
+      id-token: "write"  # request an OIDC token for keyless cosign signing
     needs: [determine-tag, build-and-push-docker]
     outputs:
       image_name: ${{ steps.export-image.outputs.image-prod-with-tag }}
